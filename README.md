@@ -55,3 +55,7 @@ Follow these steps to get the researcher running with the default configuration.
    ```bash
    docker compose down
    ```
+
+## SIH26261 validation workbench
+
+A separate, self-contained prototype for SIH26261 (AICTE application validation) lives in [`sih_validator/`](sih_validator/README.md). It does not use the research agent, LLMs or API keys.

@@ -1,0 +1,439 @@
+{
+  "ruleset_id": "DEMO-ILLUSTRATIVE",
+  "version": "1.0.0",
+  "effective_from": "2025-01-01",
+  "source": "ILLUSTRATIVE DEMO RULESET authored for the SIH26261 prototype. These are NOT official or current AICTE requirements. Real rules must be supplied or approved by authorized AICTE personnel.",
+  "status": "demo",
+  "document_types": {
+    "TRUST_REG_CERT": {
+      "label": "Trust / Society registration certificate (synthetic)",
+      "accepted_formats": [
+        "pdf",
+        "png",
+        "jpg"
+      ],
+      "fields": {
+        "institution_name": {
+          "labels": [
+            "Institution Name"
+          ],
+          "alt_labels": [
+            "Inst. Name",
+            "Name of Institution"
+          ]
+        },
+        "reg_no": {
+          "labels": [
+            "Registration No"
+          ],
+          "alt_labels": [
+            "Regn No",
+            "Reg. No"
+          ]
+        },
+        "issued_on": {
+          "labels": [
+            "Issued On"
+          ],
+          "alt_labels": [
+            "Date of Issue"
+          ],
+          "kind": "date"
+        }
+      },
+      "verification": {
+        "authority": "SYN-REGISTRAR",
+        "ref_field": "reg_no",
+        "name_field": "institution_name"
+      }
+    },
+    "LAND_DOC": {
+      "label": "Land ownership / lease document (synthetic)",
+      "accepted_formats": [
+        "pdf",
+        "png",
+        "jpg"
+      ],
+      "fields": {
+        "institution_name": {
+          "labels": [
+            "Institution Name"
+          ],
+          "alt_labels": [
+            "Inst. Name"
+          ]
+        },
+        "survey_no": {
+          "labels": [
+            "Survey No"
+          ],
+          "alt_labels": [
+            "Survey Number"
+          ]
+        },
+        "area_acres": {
+          "labels": [
+            "Area (acres)"
+          ],
+          "alt_labels": [
+            "Area"
+          ]
+        },
+        "document_no": {
+          "labels": [
+            "Document No"
+          ],
+          "alt_labels": [
+            "Deed No"
+          ]
+        }
+      },
+      "verification": {
+        "authority": "SYN-LAND-REGISTRY",
+        "ref_field": "document_no",
+        "name_field": "institution_name"
+      }
+    },
+    "BUILDING_PLAN": {
+      "label": "Building plan approval (synthetic)",
+      "accepted_formats": [
+        "pdf"
+      ],
+      "fields": {
+        "institution_name": {
+          "labels": [
+            "Institution Name"
+          ],
+          "alt_labels": [
+            "Inst. Name"
+          ]
+        },
+        "approval_no": {
+          "labels": [
+            "Approval No"
+          ],
+          "alt_labels": [
+            "Plan Approval No"
+          ]
+        },
+        "approved_on": {
+          "labels": [
+            "Approved On"
+          ],
+          "alt_labels": [],
+          "kind": "date"
+        }
+      }
+    },
+    "FIRE_NOC": {
+      "label": "Fire safety NOC (synthetic)",
+      "accepted_formats": [
+        "pdf",
+        "png",
+        "jpg"
+      ],
+      "fields": {
+        "institution_name": {
+          "labels": [
+            "Institution Name"
+          ],
+          "alt_labels": [
+            "Inst. Name"
+          ]
+        },
+        "certificate_no": {
+          "labels": [
+            "Certificate No"
+          ],
+          "alt_labels": [
+            "Cert No"
+          ]
+        },
+        "valid_until": {
+          "labels": [
+            "Valid Until"
+          ],
+          "alt_labels": [
+            "Validity"
+          ],
+          "kind": "date"
+        }
+      },
+      "verification": {
+        "authority": "SYN-FIRE-DEPT",
+        "ref_field": "certificate_no",
+        "name_field": "institution_name"
+      }
+    },
+    "POLLUTION_CONSENT": {
+      "label": "Pollution control consent (synthetic)",
+      "accepted_formats": [
+        "pdf"
+      ],
+      "fields": {
+        "institution_name": {
+          "labels": [
+            "Institution Name"
+          ],
+          "alt_labels": []
+        },
+        "consent_no": {
+          "labels": [
+            "Consent No"
+          ],
+          "alt_labels": []
+        },
+        "valid_until": {
+          "labels": [
+            "Valid Until"
+          ],
+          "alt_labels": [],
+          "kind": "date"
+        }
+      },
+      "verification": {
+        "authority": "SYN-POLLUTION-BOARD",
+        "ref_field": "consent_no",
+        "name_field": "institution_name"
+      }
+    },
+    "INFRA_PHOTO": {
+      "label": "Infrastructure photograph (synthetic)",
+      "accepted_formats": [
+        "png",
+        "jpg"
+      ],
+      "fields": {}
+    }
+  },
+  "categories": {
+    "NEW_INSTITUTION_DEMO": {
+      "label": "New institution (demo category)",
+      "rules": [
+        {
+          "id": "R-DEMO-001",
+          "description": "Trust/society registration certificate is present, registration number is well-formed and matches the application form.",
+          "required": true,
+          "accepted_doc_types": [
+            "TRUST_REG_CERT"
+          ],
+          "checks": [
+            {
+              "type": "document_present"
+            },
+            {
+              "type": "field_required",
+              "field": "reg_no"
+            },
+            {
+              "type": "format",
+              "field": "reg_no",
+              "pattern": "^TR-SYN-\\d{4}$",
+              "hint": "TR-SYN-NNNN (demo format)"
+            },
+            {
+              "type": "match_form",
+              "field": "reg_no",
+              "form_field": "trust_reg_no"
+            },
+            {
+              "type": "match_form",
+              "field": "institution_name",
+              "form_field": "institution_name"
+            }
+          ],
+          "version": "1.0.0"
+        },
+        {
+          "id": "R-DEMO-002",
+          "description": "Land document is present with survey number and numeric area.",
+          "required": true,
+          "accepted_doc_types": [
+            "LAND_DOC"
+          ],
+          "checks": [
+            {
+              "type": "document_present"
+            },
+            {
+              "type": "field_required",
+              "field": "survey_no"
+            },
+            {
+              "type": "format",
+              "field": "area_acres",
+              "pattern": "^\\d+(\\.\\d+)?$",
+              "hint": "numeric acres"
+            },
+            {
+              "type": "match_form",
+              "field": "institution_name",
+              "form_field": "institution_name"
+            }
+          ],
+          "version": "1.0.0"
+        },
+        {
+          "id": "R-DEMO-003",
+          "description": "Building plan approval is present with an approval number.",
+          "required": true,
+          "accepted_doc_types": [
+            "BUILDING_PLAN"
+          ],
+          "checks": [
+            {
+              "type": "document_present"
+            },
+            {
+              "type": "field_required",
+              "field": "approval_no"
+            },
+            {
+              "type": "match_form",
+              "field": "institution_name",
+              "form_field": "institution_name"
+            }
+          ],
+          "version": "1.0.0"
+        },
+        {
+          "id": "R-DEMO-004",
+          "description": "Fire safety NOC is present and not expired on the evaluation date.",
+          "required": true,
+          "accepted_doc_types": [
+            "FIRE_NOC"
+          ],
+          "checks": [
+            {
+              "type": "document_present"
+            },
+            {
+              "type": "field_required",
+              "field": "certificate_no"
+            },
+            {
+              "type": "not_expired",
+              "field": "valid_until"
+            },
+            {
+              "type": "match_form",
+              "field": "institution_name",
+              "form_field": "institution_name"
+            }
+          ],
+          "version": "1.0.0"
+        },
+        {
+          "id": "R-DEMO-006",
+          "description": "Pollution control consent (optional in this demo) is not expired if supplied.",
+          "required": false,
+          "accepted_doc_types": [
+            "POLLUTION_CONSENT"
+          ],
+          "checks": [
+            {
+              "type": "document_present"
+            },
+            {
+              "type": "not_expired",
+              "field": "valid_until"
+            }
+          ],
+          "version": "1.0.0"
+        },
+        {
+          "id": "X-DEMO-001",
+          "description": "Institution name is consistent across all supporting documents.",
+          "required": true,
+          "accepted_doc_types": [],
+          "checks": [
+            {
+              "type": "match_across",
+              "field": "institution_name"
+            }
+          ],
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "EXTENSION_DEMO": {
+      "label": "Extension of approval (demo category)",
+      "rules": [
+        {
+          "id": "R-DEMO-001",
+          "description": "Trust/society registration certificate is present, registration number is well-formed and matches the application form.",
+          "required": true,
+          "accepted_doc_types": [
+            "TRUST_REG_CERT"
+          ],
+          "checks": [
+            {
+              "type": "document_present"
+            },
+            {
+              "type": "field_required",
+              "field": "reg_no"
+            },
+            {
+              "type": "format",
+              "field": "reg_no",
+              "pattern": "^TR-SYN-\\d{4}$",
+              "hint": "TR-SYN-NNNN (demo format)"
+            },
+            {
+              "type": "match_form",
+              "field": "reg_no",
+              "form_field": "trust_reg_no"
+            },
+            {
+              "type": "match_form",
+              "field": "institution_name",
+              "form_field": "institution_name"
+            }
+          ],
+          "version": "1.0.0"
+        },
+        {
+          "id": "R-DEMO-004",
+          "description": "Fire safety NOC is present and not expired on the evaluation date.",
+          "required": true,
+          "accepted_doc_types": [
+            "FIRE_NOC"
+          ],
+          "checks": [
+            {
+              "type": "document_present"
+            },
+            {
+              "type": "field_required",
+              "field": "certificate_no"
+            },
+            {
+              "type": "not_expired",
+              "field": "valid_until"
+            },
+            {
+              "type": "match_form",
+              "field": "institution_name",
+              "form_field": "institution_name"
+            }
+          ],
+          "version": "1.0.0"
+        },
+        {
+          "id": "X-DEMO-001",
+          "description": "Institution name is consistent across all supporting documents.",
+          "required": true,
+          "accepted_doc_types": [],
+          "checks": [
+            {
+              "type": "match_across",
+              "field": "institution_name"
+            }
+          ],
+          "version": "1.0.0"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "_notice": "Hand-written ground-truth labels for the five SYNTHETIC seed cases. Used only to measure prototype behaviour.",
+  "expected_flags": {
+    "CASE-SYN-001": ["ANOM-DUP-HASH", "ANOM-IMG_NO_CAPTURE_TIME"],
+    "CASE-SYN-002": ["R-DEMO-003", "R-DEMO-004"],
+    "CASE-SYN-003": ["R-DEMO-001", "R-DEMO-002", "X-DEMO-001"],
+    "CASE-SYN-004": ["ANOM-DUP-HASH", "R-DEMO-002", "X-DEMO-001"],
+    "CASE-SYN-005": ["R-DEMO-004", "R-DEMO-005", "SYS-INTAKE", "ANOM-IMG_NO_CAPTURE_TIME", "VER-ISSUER"]
+  },
+  "expected_fields": {
+    "trust_alpha.pdf": {"institution_name": "Synthetic Institute of Technology Alpha", "reg_no": "TR-SYN-1001", "issued_on": "2019-04-12"},
+    "fire_alpha.pdf": {"institution_name": "Synthetic Institute of Technology Alpha", "certificate_no": "FNOC-SYN-1001", "valid_until": "2030-12-31"},
+    "fire_beta.pdf": {"institution_name": "Synthetic College of Engineering Beta", "certificate_no": "FNOC-SYN-2002", "valid_until": "2024-06-30"},
+    "land_gamma.pdf": {"institution_name": "Synthetic Gamma Educational Trust", "document_no": "LAND-SYN-3003", "survey_no": "SY-114/2", "area_acres": "12.5"},
+    "plan_delta.pdf": {"institution_name": "Synthetic Institute of Management Delta", "approval_no": "BPA-SYN-4004", "approved_on": "2021-08-01"},
+    "fire_epsilon.pdf": {"institution_name": "Synthetic School of Design Epsilon", "certificate_no": "FNOC-SYN-5005", "valid_until": "2028-05-31"}
+  }
+}
