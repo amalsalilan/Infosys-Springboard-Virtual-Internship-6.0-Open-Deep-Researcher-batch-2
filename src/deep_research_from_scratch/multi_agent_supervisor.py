@@ -1,247 +1,133 @@
+"""Supervisor graph: an LLM lead delegates sub-topics to bounded researchers.
 
-"""Multi-agent supervisor for coordinating research across multiple specialized agents.
+Graph: START -> supervisor -> supervisor_tools -> (supervisor | END)
 
-This module implements a supervisor pattern where:
-1. A supervisor agent coordinates research activities and delegates tasks
-2. Multiple researcher agents work on specific sub-topics independently
-3. Results are aggregated and compressed for final reporting
-
-The supervisor uses parallel research execution to improve efficiency while
-maintaining isolated context windows for each research topic.
+Kept as a distinct entry point for open-ended delegation. Concurrency and the
+number of supervisor iterations are enforced in code (not only in the prompt),
+researcher failures are isolated (others' evidence is kept) and recorded.
 """
 
+from __future__ import annotations
+
 import asyncio
+from typing import Literal
 
-from typing_extensions import Literal
-
-from langchain.chat_models import init_chat_model
 from langchain_core.messages import (
-    HumanMessage, 
-    BaseMessage, 
-    SystemMessage, 
+    HumanMessage,
+    SystemMessage,
     ToolMessage,
-    filter_messages
+    filter_messages,
 )
-from langgraph.graph import StateGraph, START, END
+from langgraph.graph import START, StateGraph
 from langgraph.types import Command
 
+from deep_research_from_scratch.budget import (
+    merge_usage,
+    remaining_searches,
+    time_exhausted,
+)
+from deep_research_from_scratch.config import get_settings
+from deep_research_from_scratch.errors import ConfigurationError
+from deep_research_from_scratch.models import RunError
 from deep_research_from_scratch.prompts import lead_researcher_prompt
+from deep_research_from_scratch.providers.llm import get_model
 from deep_research_from_scratch.research_agent import researcher_agent
+from deep_research_from_scratch.sources import merge_sources
 from deep_research_from_scratch.state_multi_agent_supervisor import (
-    SupervisorState, 
-    ConductResearch, 
-    ResearchComplete
+    ConductResearch,
+    ResearchComplete,
+    SupervisorState,
 )
 from deep_research_from_scratch.utils import get_today_str, think_tool
 
-def get_notes_from_tool_calls(messages: list[BaseMessage]) -> list[str]:
-    """Extract research notes from ToolMessage objects in supervisor message history.
-
-    This function retrieves the compressed research findings that sub-agents
-    return as ToolMessage content. When the supervisor delegates research to
-    sub-agents via ConductResearch tool calls, each sub-agent returns its
-    compressed findings as the content of a ToolMessage. This function
-    extracts all such ToolMessage content to compile the final research notes.
-
-    Args:
-        messages: List of messages from supervisor's conversation history
-
-    Returns:
-        List of research note strings extracted from ToolMessage objects
-    """
-    return [tool_msg.content for tool_msg in filter_messages(messages, include_types="tool")]
-
-# Ensure async compatibility for Jupyter environments
-try:
-    import nest_asyncio
-    # Only apply if running in Jupyter/IPython environment
-    try:
-        from IPython import get_ipython
-        if get_ipython() is not None:
-            nest_asyncio.apply()
-    except ImportError:
-        pass  # Not in Jupyter, no need for nest_asyncio
-except ImportError:
-    pass  # nest_asyncio not available, proceed without it
+supervisor_tools_list = [ConductResearch, ResearchComplete, think_tool]
+EVIDENCE_KEYS = ("sources", "evidence", "errors", "usage", "raw_result_urls")
 
 
-# ===== CONFIGURATION =====
+def get_notes_from_tool_calls(messages) -> list[str]:
+    """Return compressed researcher findings stored in ToolMessages."""
+    return [str(m.content) for m in filter_messages(messages, include_types="tool") if m.name == "ConductResearch"]
 
-supervisor_tools = [ConductResearch, ResearchComplete, think_tool]
-# Primary: Google Gemini | Alternatives: "openai:gpt-4.1", "anthropic:claude-sonnet-4-20250514"
-supervisor_model = init_chat_model(model="gemini-2.5-pro", model_provider="google_genai", temperature=0.0)
-supervisor_model_with_tools = supervisor_model.bind_tools(supervisor_tools)
 
-# System constants
-# Maximum number of tool call iterations for individual researcher agents
-# This prevents infinite loops and controls research depth per topic
-max_researcher_iterations = 6 # Calls to think_tool + ConductResearch
+async def run_researchers(topics: list[str], *, usage) -> tuple[list[str], dict]:
+    """Run researchers concurrently (bounded); return notes and merged evidence delta."""
+    b = get_settings().budgets
+    per = max(0, min(b.max_searches_per_researcher, remaining_searches(usage, b.max_search_calls) // max(1, len(topics))))
+    results = await asyncio.gather(*(researcher_agent.ainvoke({
+        "researcher_messages": [HumanMessage(content=t)], "research_topic": t, "search_allowance": per,
+        "usage": dict(usage or {}),
+    }) for t in topics), return_exceptions=True)
+    notes: list[str] = []
+    delta: dict = {"sources": {}, "evidence": [], "errors": [], "usage": {}, "raw_result_urls": [], "raw_notes": []}
+    for topic, res in zip(topics, results):
+        if isinstance(res, ConfigurationError):
+            raise res
+        if isinstance(res, BaseException):
+            msg = f"researcher failed for topic {topic[:80]!r}: {type(res).__name__}: {res}"
+            delta["errors"].append(RunError(stage="research", message=msg).model_dump())
+            notes.append(f"RESEARCH FAILED: {msg}")
+            continue
+        notes.append(res.get("compressed_research", "RESEARCH FAILED: no output"))
+        delta["sources"] = merge_sources(delta["sources"], res.get("sources"))
+        delta["evidence"] += res.get("evidence", [])
+        delta["errors"] += res.get("errors", [])
+        delta["raw_result_urls"] += res.get("raw_result_urls", [])
+        delta["raw_notes"] += res.get("raw_notes", [])
+        sub_usage = dict(res.get("usage") or {})
+        # Researcher usage included the baseline we passed in; subtract it.
+        for k in ("search_calls", "model_calls", "failed_calls"):
+            sub_usage[k] = sub_usage.get(k, 0) - (usage or {}).get(k, 0)
+        sub_usage.pop("started_at", None)
+        delta["usage"] = merge_usage(delta["usage"], sub_usage)
+    return notes, delta
 
-# Maximum number of concurrent research agents the supervisor can launch
-# This is passed to the lead_researcher_prompt to limit parallel research tasks
-max_concurrent_researchers = 3
-
-# ===== SUPERVISOR NODES =====
 
 async def supervisor(state: SupervisorState) -> Command[Literal["supervisor_tools"]]:
-    """Coordinate research activities.
+    """Ask the lead model what to research next."""
+    b = get_settings().budgets
+    system = lead_researcher_prompt.format(date=get_today_str(), max_concurrent_research_units=b.max_concurrent_researchers,
+                                           max_researcher_iterations=b.max_supervisor_iterations)
+    model = get_model("supervisor").bind_tools(supervisor_tools_list)
+    response = await model.ainvoke([SystemMessage(content=system)] + list(state.get("supervisor_messages", [])))
+    return Command(goto="supervisor_tools", update={
+        "supervisor_messages": [response],
+        "research_iterations": state.get("research_iterations", 0) + 1,
+        "usage": {"model_calls": 1},
+    })
 
-    Analyzes the research brief and current progress to decide:
-    - What research topics need investigation
-    - Whether to conduct parallel research
-    - When research is complete
-
-    Args:
-        state: Current supervisor state with messages and research progress
-
-    Returns:
-        Command to proceed to supervisor_tools node with updated state
-    """
-    supervisor_messages = state.get("supervisor_messages", [])
-
-    # Prepare system message with current date and constraints
-    system_message = lead_researcher_prompt.format(
-        date=get_today_str(), 
-        max_concurrent_research_units=max_concurrent_researchers,
-        max_researcher_iterations=max_researcher_iterations
-    )
-    messages = [SystemMessage(content=system_message)] + supervisor_messages
-
-    # Make decision about next research steps
-    response = await supervisor_model_with_tools.ainvoke(messages)
-
-    return Command(
-        goto="supervisor_tools",
-        update={
-            "supervisor_messages": [response],
-            "research_iterations": state.get("research_iterations", 0) + 1
-        }
-    )
 
 async def supervisor_tools(state: SupervisorState) -> Command[Literal["supervisor", "__end__"]]:
-    """Execute supervisor decisions - either conduct research or end the process.
+    """Execute supervisor tool calls within budgets."""
+    b = get_settings().budgets
+    messages = state.get("supervisor_messages", [])
+    last = messages[-1]
+    calls = getattr(last, "tool_calls", []) or []
+    done = (state.get("research_iterations", 0) > b.max_supervisor_iterations or not calls
+            or any(c["name"] == "ResearchComplete" for c in calls)
+            or time_exhausted(state.get("usage"), b.max_run_seconds)
+            or remaining_searches(state.get("usage"), b.max_search_calls) == 0)
+    if done:
+        return Command(goto="__end__", update={"notes": get_notes_from_tool_calls(messages),
+                                         "research_brief": state.get("research_brief", "")})
+    tool_messages: list[ToolMessage] = []
+    research_calls = [c for c in calls if c["name"] == "ConductResearch"]
+    allowed, refused = research_calls[:b.max_concurrent_researchers], research_calls[b.max_concurrent_researchers:]
+    for c in calls:
+        if c["name"] == "think_tool":
+            tool_messages.append(ToolMessage(content=think_tool.invoke(c["args"]), name="think_tool", tool_call_id=c["id"]))
+    for c in refused:
+        tool_messages.append(ToolMessage(content="Not run: concurrency limit reached; delegate it next round if still needed.",
+                                         name="ConductResearch", tool_call_id=c["id"]))
+    update: dict = {}
+    if allowed:
+        notes, delta = await run_researchers([c["args"]["research_topic"] for c in allowed], usage=state.get("usage"))
+        for c, note in zip(allowed, notes):
+            tool_messages.append(ToolMessage(content=note, name="ConductResearch", tool_call_id=c["id"]))
+        update.update(delta)
+    update["supervisor_messages"] = tool_messages
+    return Command(goto="supervisor", update=update)
 
-    Handles:
-    - Executing think_tool calls for strategic reflection
-    - Launching parallel research agents for different topics
-    - Aggregating research results
-    - Determining when research is complete
 
-    Args:
-        state: Current supervisor state with messages and iteration count
-
-    Returns:
-        Command to continue supervision, end process, or handle errors
-    """
-    supervisor_messages = state.get("supervisor_messages", [])
-    research_iterations = state.get("research_iterations", 0)
-    most_recent_message = supervisor_messages[-1]
-
-    # Initialize variables for single return pattern
-    tool_messages = []
-    all_raw_notes = []
-    next_step = "supervisor"  # Default next step
-    should_end = False
-
-    # Check exit criteria first
-    exceeded_iterations = research_iterations >= max_researcher_iterations
-    no_tool_calls = not most_recent_message.tool_calls
-    research_complete = any(
-        tool_call["name"] == "ResearchComplete" 
-        for tool_call in most_recent_message.tool_calls
-    )
-
-    if exceeded_iterations or no_tool_calls or research_complete:
-        should_end = True
-        next_step = END
-
-    else:
-        # Execute ALL tool calls before deciding next step
-        try:
-            # Separate think_tool calls from ConductResearch calls
-            think_tool_calls = [
-                tool_call for tool_call in most_recent_message.tool_calls 
-                if tool_call["name"] == "think_tool"
-            ]
-
-            conduct_research_calls = [
-                tool_call for tool_call in most_recent_message.tool_calls 
-                if tool_call["name"] == "ConductResearch"
-            ]
-
-            # Handle think_tool calls (synchronous)
-            for tool_call in think_tool_calls:
-                observation = think_tool.invoke(tool_call["args"])
-                tool_messages.append(
-                    ToolMessage(
-                        content=observation,
-                        name=tool_call["name"],
-                        tool_call_id=tool_call["id"]
-                    )
-                )
-
-            # Handle ConductResearch calls (asynchronous)
-            if conduct_research_calls:
-                # Launch parallel research agents
-                coros = [
-                    researcher_agent.ainvoke({
-                        "researcher_messages": [
-                            HumanMessage(content=tool_call["args"]["research_topic"])
-                        ],
-                        "research_topic": tool_call["args"]["research_topic"]
-                    }) 
-                    for tool_call in conduct_research_calls
-                ]
-
-                # Wait for all research to complete
-                tool_results = await asyncio.gather(*coros)
-
-                # Format research results as tool messages
-                # Each sub-agent returns compressed research findings in result["compressed_research"]
-                # We write this compressed research as the content of a ToolMessage, which allows
-                # the supervisor to later retrieve these findings via get_notes_from_tool_calls()
-                research_tool_messages = [
-                    ToolMessage(
-                        content=result.get("compressed_research", "Error synthesizing research report"),
-                        name=tool_call["name"],
-                        tool_call_id=tool_call["id"]
-                    ) for result, tool_call in zip(tool_results, conduct_research_calls)
-                ]
-
-                tool_messages.extend(research_tool_messages)
-
-                # Aggregate raw notes from all research
-                all_raw_notes = [
-                    "\n".join(result.get("raw_notes", [])) 
-                    for result in tool_results
-                ]
-
-        except Exception as e:
-            print(f"Error in supervisor tools: {e}")
-            should_end = True
-            next_step = END
-
-    # Single return point with appropriate state updates
-    if should_end:
-        return Command(
-            goto=next_step,
-            update={
-                "notes": get_notes_from_tool_calls(supervisor_messages),
-                "research_brief": state.get("research_brief", "")
-            }
-        )
-    else:
-        return Command(
-            goto=next_step,
-            update={
-                "supervisor_messages": tool_messages,
-                "raw_notes": all_raw_notes
-            }
-        )
-
-# ===== GRAPH CONSTRUCTION =====
-
-# Build supervisor graph
 supervisor_builder = StateGraph(SupervisorState)
 supervisor_builder.add_node("supervisor", supervisor)
 supervisor_builder.add_node("supervisor_tools", supervisor_tools)

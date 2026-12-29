@@ -1,144 +1,138 @@
+"""Research agent: a bounded LLM ↔ tool loop that records structured evidence.
 
-"""Research Agent Implementation.
+Graph: START -> llm_call -> (tool_node -> llm_call)* -> compress_research -> END
 
-This module implements a research agent that can perform iterative web searches
-and synthesis to answer complex research questions.
+The loop stops when the model stops calling tools, when the per-researcher
+loop budget or search allowance is used up, or when the run time budget is
+exhausted. ``build_researcher`` is reused by the MCP variant with a different
+tool executor so both share budgets, untrusted-content handling and output.
 """
 
-from pydantic import BaseModel, Field
-from typing_extensions import Literal
+from __future__ import annotations
 
-from langgraph.graph import StateGraph, START, END
-from langchain_core.messages import SystemMessage, HumanMessage, ToolMessage, filter_messages
-from langchain.chat_models import init_chat_model
+from typing import Awaitable, Callable, Literal
 
-from deep_research_from_scratch.state_research import ResearcherState, ResearcherOutputState
-from deep_research_from_scratch.utils import tavily_search, get_today_str, think_tool
-from deep_research_from_scratch.prompts import research_agent_prompt, compress_research_system_prompt, compress_research_human_message
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langgraph.graph import END, START, StateGraph
 
-# ===== CONFIGURATION =====
-
-# Set up tools and model binding
-tools = [tavily_search, think_tool]
-tools_by_name = {tool.name: tool for tool in tools}
-
-# Initialize models - Primary: Google Gemini | Alternatives: OpenAI, Anthropic
-model = init_chat_model(model="gemini-2.5-pro", model_provider="google_genai", temperature=0.0)  # Alternatives: "openai:gpt-4.1", "anthropic:claude-sonnet-4-20250514"
-model_with_tools = model.bind_tools(tools)
-summarization_model = init_chat_model(model="gemini-2.5-pro", model_provider="google_genai", temperature=0.0)  # Alternatives: "openai:gpt-4.1-mini", "anthropic:claude-haiku-3-5-20241022"
-compress_model = init_chat_model(model="gemini-2.5-pro", model_provider="google_genai", temperature=0.0, max_tokens=32000)  # Alternatives: "openai:gpt-4.1", "anthropic:claude-sonnet-4-20250514"
-
-# ===== AGENT NODES =====
-
-def llm_call(state: ResearcherState):
-    """Analyze current state and decide on next actions.
-
-    The model analyzes the current conversation state and decides whether to:
-    1. Call search tools to gather more information
-    2. Provide a final answer based on gathered information
-
-    Returns updated state with the model's response.
-    """
-    return {
-        "researcher_messages": [
-            model_with_tools.invoke(
-                [SystemMessage(content=research_agent_prompt)] + state["researcher_messages"]
-            )
-        ]
-    }
-
-def tool_node(state: ResearcherState):
-    """Execute all tool calls from the previous LLM response.
-
-    Executes all tool calls from the previous LLM responses.
-    Returns updated state with tool execution results.
-    """
-    tool_calls = state["researcher_messages"][-1].tool_calls
-
-    # Execute all tool calls
-    observations = []
-    for tool_call in tool_calls:
-        tool = tools_by_name[tool_call["name"]]
-        observations.append(tool.invoke(tool_call["args"]))
-
-    # Create tool message outputs
-    tool_outputs = [
-        ToolMessage(
-            content=observation,
-            name=tool_call["name"],
-            tool_call_id=tool_call["id"]
-        ) for observation, tool_call in zip(observations, tool_calls)
-    ]
-
-    return {"researcher_messages": tool_outputs}
-
-def compress_research(state: ResearcherState) -> dict:
-    """Compress research findings into a concise summary.
-
-    Takes all the research messages and tool outputs and creates
-    a compressed summary suitable for the supervisor's decision-making.
-    """
-
-    system_message = compress_research_system_prompt.format(date=get_today_str())
-    messages = [SystemMessage(content=system_message)] + state.get("researcher_messages", []) + [HumanMessage(content=compress_research_human_message)]
-    response = compress_model.invoke(messages)
-
-    # Extract raw notes from tool and AI messages
-    raw_notes = [
-        str(m.content) for m in filter_messages(
-            state["researcher_messages"], 
-            include_types=["tool", "ai"]
-        )
-    ]
-
-    return {
-        "compressed_research": str(response.content),
-        "raw_notes": ["\n".join(raw_notes)]
-    }
-
-# ===== ROUTING LOGIC =====
-
-def should_continue(state: ResearcherState) -> Literal["tool_node", "compress_research"]:
-    """Determine whether to continue research or provide final answer.
-
-    Determines whether the agent should continue the research loop or provide
-    a final answer based on whether the LLM made tool calls.
-
-    Returns:
-        "tool_node": Continue to tool execution
-        "compress_research": Stop and compress research
-    """
-    messages = state["researcher_messages"]
-    last_message = messages[-1]
-
-    # If the LLM makes a tool call, continue to tool execution
-    if last_message.tool_calls:
-        return "tool_node"
-    # Otherwise, we have a final answer
-    return "compress_research"
-
-# ===== GRAPH CONSTRUCTION =====
-
-# Build the agent workflow
-agent_builder = StateGraph(ResearcherState, output_schema=ResearcherOutputState)
-
-# Add nodes to the graph
-agent_builder.add_node("llm_call", llm_call)
-agent_builder.add_node("tool_node", tool_node)
-agent_builder.add_node("compress_research", compress_research)
-
-# Add edges to connect nodes
-agent_builder.add_edge(START, "llm_call")
-agent_builder.add_conditional_edges(
-    "llm_call",
-    should_continue,
-    {
-        "tool_node": "tool_node", # Continue research loop
-        "compress_research": "compress_research", # Provide final answer
-    },
+from deep_research_from_scratch.budget import time_exhausted
+from deep_research_from_scratch.config import get_settings
+from deep_research_from_scratch.prompts import (
+    compress_research_human_message,
+    compress_research_system_prompt,
+    research_agent_prompt,
+    research_runtime_rules,
 )
-agent_builder.add_edge("tool_node", "llm_call") # Loop back for more research
-agent_builder.add_edge("compress_research", END)
+from deep_research_from_scratch.providers.llm import get_model
+from deep_research_from_scratch.research_core import execute_searches
+from deep_research_from_scratch.safety import UNTRUSTED_POLICY
+from deep_research_from_scratch.state_research import (
+    ResearcherOutputState,
+    ResearcherState,
+)
+from deep_research_from_scratch.utils import get_today_str, tavily_search, think_tool
 
-# Compile the agent
-researcher_agent = agent_builder.compile()
+ToolExecutor = Callable[[ResearcherState, list[dict]], Awaitable[dict]]
+
+
+def _searches_used(state: ResearcherState) -> int:
+    return sum(1 for m in state.get("researcher_messages", [])
+               if isinstance(m, ToolMessage) and m.name == "tavily_search")
+
+
+def _allowance_left(state: ResearcherState) -> int:
+    b = get_settings().budgets
+    allowance = state.get("search_allowance", b.max_searches_per_researcher)
+    return max(0, allowance - _searches_used(state))
+
+
+async def web_tool_executor(state: ResearcherState, tool_calls: list[dict]) -> dict:
+    """Execute tavily_search/think_tool calls; reject anything else."""
+    settings = get_settings()
+    search_calls = [tc for tc in tool_calls if tc["name"] == "tavily_search"]
+    queries = [str(tc["args"].get("query", ""))[:400] for tc in search_calls]
+    update: dict = {}
+    by_id: dict[str, str] = {}
+    if search_calls:
+        result = await execute_searches(queries, settings=settings, usage=state.get("usage"),
+                                        allowance=_allowance_left(state))
+        for tc, text in zip(search_calls, result.pop("tool_texts")):
+            by_id[tc["id"]] = text
+        update.update(result)
+    messages = []
+    for tc in tool_calls:
+        if tc["name"] == "tavily_search":
+            content = by_id[tc["id"]]
+        elif tc["name"] == "think_tool":
+            content = think_tool.invoke(tc["args"])
+        else:
+            content = f"Tool {tc['name']!r} is not available to this agent."
+        messages.append(ToolMessage(content=content, name=tc["name"], tool_call_id=tc["id"]))
+    update["researcher_messages"] = messages
+    return update
+
+
+async def _web_tools(_state: ResearcherState) -> list:
+    return [tavily_search, think_tool]
+
+
+def _web_prompt(state: ResearcherState) -> str:
+    return (research_agent_prompt.replace("{date}", get_today_str()) + "\n" + UNTRUSTED_POLICY
+            + research_runtime_rules.format(search_allowance=_allowance_left(state)))
+
+
+def build_researcher(*, tools: Callable[[ResearcherState], Awaitable[list]], executor: ToolExecutor,
+                     system_prompt: Callable[[ResearcherState], str]):
+    """Compile a bounded researcher graph around a tool set."""
+
+    async def llm_call(state: ResearcherState) -> dict:
+        model = get_model("research").bind_tools(await tools(state))
+        response = await model.ainvoke([SystemMessage(content=system_prompt(state))] + list(state["researcher_messages"]))
+        return {
+            "researcher_messages": [response],
+            "tool_call_iterations": state.get("tool_call_iterations", 0) + 1,
+            "usage": {"model_calls": 1},
+        }
+
+    async def tool_node(state: ResearcherState) -> dict:
+        return await executor(state, getattr(state["researcher_messages"][-1], "tool_calls", []))
+
+    def should_continue(state: ResearcherState) -> Literal["tool_node", "compress_research"]:
+        last = state["researcher_messages"][-1]
+        b = get_settings().budgets
+        if (getattr(last, "tool_calls", None)
+                and state.get("tool_call_iterations", 0) < b.max_researcher_loops
+                and not time_exhausted(state.get("usage"), b.max_run_seconds)):
+            return "tool_node"
+        return "compress_research"
+
+    async def compress_research(state: ResearcherState) -> dict:
+        messages = list(state.get("researcher_messages", []))
+        tool_texts = [str(m.content) for m in messages if isinstance(m, ToolMessage) and m.name != "think_tool"]
+        final_ai = [str(m.content) for m in messages if isinstance(m, AIMessage) and not m.tool_calls and m.content]
+        topic = state.get("research_topic") or (str(messages[0].content) if messages else "")
+        if not state.get("sources"):
+            # Nothing retrieved: never let a model "summarise" an empty or failed search.
+            failures = "\n".join(t for t in tool_texts if t.startswith(("SEARCH FAILED", "SEARCH NOT RUN", "No results"))) or "No searches were run."
+            note = f"NO EVIDENCE RETRIEVED for topic: {topic}\n{failures}"
+            return {"compressed_research": note, "raw_notes": [note]}
+        findings = "\n\n".join(tool_texts + final_ai)
+        response = await get_model("compress", max_tokens=8000).ainvoke([
+            SystemMessage(content=compress_research_system_prompt.format(date=get_today_str()) + "\n" + UNTRUSTED_POLICY),
+            HumanMessage(content=f"<Research transcript>\n{findings}\n</Research transcript>\n\n"
+                                 + compress_research_human_message.format(research_topic=topic)),
+        ])
+        return {"compressed_research": str(response.content), "raw_notes": [findings], "usage": {"model_calls": 1}}
+
+    builder = StateGraph(ResearcherState, output_schema=ResearcherOutputState)
+    builder.add_node("llm_call", llm_call)
+    builder.add_node("tool_node", tool_node)
+    builder.add_node("compress_research", compress_research)
+    builder.add_edge(START, "llm_call")
+    builder.add_conditional_edges("llm_call", should_continue, ["tool_node", "compress_research"])
+    builder.add_edge("tool_node", "llm_call")
+    builder.add_edge("compress_research", END)
+    return builder.compile()
+
+
+researcher_agent = build_researcher(tools=_web_tools, executor=web_tool_executor, system_prompt=_web_prompt)

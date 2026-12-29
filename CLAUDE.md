@@ -6,14 +6,14 @@ This repository builds a comprehensive deep research system from scratch using L
 
 ```
 deep_research_from_scratch/
-├── notebooks/              # Interactive tutorial notebooks (MODIFY THESE)
+├── notebooks/              # Historical tutorials (do not re-run %%writefile)
 │   ├── 1_scoping.ipynb     # User clarification and brief generation
 │   ├── 2_research_agent.ipynb       # Research agent with custom tools
 │   ├── 3_research_agent_mcp.ipynb   # Research agent with MCP servers
 │   ├── 4_research_supervisor.ipynb  # Multi-agent supervisor coordination
 │   ├── 5_full_agent.ipynb  # Complete end-to-end system
 │   └── utils.py            # Shared utilities for notebooks
-├── src/deep_research_from_scratch/  # Generated source code (DO NOT MODIFY)
+├── src/deep_research_from_scratch/  # Maintained source (edit here)
 │   ├── multi_agent_supervisor.py
 │   ├── prompts.py
 │   ├── research_agent.py
@@ -25,33 +25,14 @@ deep_research_from_scratch/
 
 ## 🚨 Important Development Workflow
 
-**The notebooks in `notebooks/` are the source of truth and should be the ONLY files modified.**
+**`src/deep_research_from_scratch/` is now the maintained source of truth.** The
+notebooks in `notebooks/` are historical tutorials. Their `%%writefile` cells
+predate the evidence/citation pipeline and would OVERWRITE the current modules:
+do not re-run `%%writefile` cells. Edit `src/` directly and keep `tests/` green.
 
-The source code in `src/deep_research_from_scratch/` is automatically generated from the notebooks using `%%writefile` magic commands. Here's how it works:
-
-### How Code Generation Works
-
-1. **Notebooks contain `%%writefile` cells**: Each notebook uses Jupyter's `%%writefile` magic to write code directly to files in `src/`
-2. **Notebooks are executable tutorials**: They demonstrate concepts interactively while generating the production code
-3. **Source files are generated artifacts**: The `.py` files in `src/` are outputs, not inputs
-
-### Example from notebooks:
-```python
-%%writefile ../src/deep_research_from_scratch/research_agent.py
-
-"""
-Research Agent Implementation
-"""
-# ... actual implementation code follows
-```
-
-### Development Guidelines
-
-- ✅ **DO**: Edit notebooks in `notebooks/` directory
-- ✅ **DO**: Run notebook cells to regenerate source code
-- ✅ **DO**: Test changes by running the notebooks
-- ❌ **DON'T**: Directly edit files in `src/deep_research_from_scratch/`
-- ❌ **DON'T**: Expect manual changes to `src/` files to persist
+- Run tests: `uv run pytest`
+- Lint/type-check: `uv run ruff check src tests evals` and `uv run mypy src --ignore-missing-imports`
+- Offline evaluation (fixtures, not research): `uv run python evals/run_eval.py --mode offline`
 
 ## System Architecture
 
@@ -70,12 +51,9 @@ The system implements a three-phase deep research workflow:
 
 ## Quick Start for Development
 
-1. Make changes to the appropriate notebook in `notebooks/`
-2. Run the modified cells to regenerate source code
-3. Test the changes by running subsequent notebook cells
-4. The generated code in `src/` will automatically reflect your changes
-
-This approach ensures that the interactive tutorials remain the authoritative source while automatically maintaining the corresponding Python package structure.
+1. Edit modules in `src/deep_research_from_scratch/`
+2. Add or update tests in `tests/`
+3. Run `uv run pytest` and ruff before committing
 
 ## Code Quality and Formatting
 
@@ -94,7 +72,7 @@ ruff check src/ --fix
 ruff check src/deep_research_from_scratch/research_agent.py
 ```
 
-**Important**: Since source files in `src/` are generated from notebooks, any formatting issues should be fixed in the notebook `%%writefile` cells, not directly in the source files. After fixing formatting in notebooks, regenerate the source files by running the notebook cells.
+Fix formatting issues directly in `src/`.
 
 **Common formatting fixes needed:**
 - **D212**: Ensure docstring summaries start on the same line as triple quotes
