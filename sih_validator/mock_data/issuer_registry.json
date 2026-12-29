@@ -1,0 +1,82 @@
+{
+  "_notice": "SYNTHETIC mock issuing-authority registry for demo only. No real authority is contacted.",
+  "authorities": {
+    "SYN-REGISTRAR": {
+      "label": "Synthetic Registrar of Societies (DEMO)",
+      "available": true
+    },
+    "SYN-LAND-REGISTRY": {
+      "label": "Synthetic Land Records Office (DEMO)",
+      "available": true
+    },
+    "SYN-FIRE-DEPT": {
+      "label": "Synthetic State Fire Services (DEMO)",
+      "available": true
+    },
+    "SYN-POLLUTION-BOARD": {
+      "label": "Synthetic Pollution Control Board (DEMO)",
+      "available": false
+    }
+  },
+  "records": {
+    "TR-SYN-1001": {
+      "authority": "SYN-REGISTRAR",
+      "holder": "Synthetic Institute of Technology Alpha",
+      "valid_until": null
+    },
+    "LAND-SYN-1001": {
+      "authority": "SYN-LAND-REGISTRY",
+      "holder": "Synthetic Institute of Technology Alpha",
+      "valid_until": null
+    },
+    "FNOC-SYN-1001": {
+      "authority": "SYN-FIRE-DEPT",
+      "holder": "Synthetic Institute of Technology Alpha",
+      "valid_until": "2030-12-31"
+    },
+    "TR-SYN-2002": {
+      "authority": "SYN-REGISTRAR",
+      "holder": "Synthetic College of Engineering Beta",
+      "valid_until": null
+    },
+    "FNOC-SYN-2002": {
+      "authority": "SYN-FIRE-DEPT",
+      "holder": "Synthetic College of Engineering Beta",
+      "valid_until": "2024-06-30"
+    },
+    "TR-SYN-3003": {
+      "authority": "SYN-REGISTRAR",
+      "holder": "Synthetic Polytechnic Gamma",
+      "valid_until": null
+    },
+    "LAND-SYN-3003": {
+      "authority": "SYN-LAND-REGISTRY",
+      "holder": "Synthetic Gamma Educational Trust",
+      "valid_until": null
+    },
+    "FNOC-SYN-3003": {
+      "authority": "SYN-FIRE-DEPT",
+      "holder": "Synthetic Polytechnic Gamma",
+      "valid_until": "2029-03-31"
+    },
+    "TR-SYN-4004": {
+      "authority": "SYN-REGISTRAR",
+      "holder": "Synthetic Institute of Management Delta",
+      "valid_until": null
+    },
+    "FNOC-SYN-4004": {
+      "authority": "SYN-FIRE-DEPT",
+      "holder": "Synthetic Institute of Management Delta",
+      "valid_until": "2029-12-31"
+    },
+    "TR-SYN-5005": {
+      "authority": "SYN-REGISTRAR",
+      "holder": "Synthetic School of Design Epsilon",
+      "valid_until": null
+    }
+  },
+  "pending": [
+    "LAND-SYN-5005",
+    "FNOC-SYN-5005"
+  ]
+}
